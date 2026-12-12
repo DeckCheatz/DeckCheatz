@@ -12,6 +12,7 @@
   libXi,
   libXrandr,
   libxkbcommon,
+  nix-update-script,
   openssl,
   pipewire,
   pkg-config,
@@ -20,15 +21,13 @@
   wayland,
   version,
 }:
-rustPlatform.buildRustPackage (finalAttrs: {
+rustPlatform.buildRustPackage {
   name = "deckcheatz";
   inherit version;
 
   src = lib.cleanSource self;
 
-  cargoLock = {
-    lockFile = "${finalAttrs.src}/Cargo.lock";
-  };
+  cargoHash = "sha256-C22HtmAAubNzFOzxXzT5+XC9GjlYZv2h4KQdhLwAxaI=";
 
   dontFixup = true;
 
@@ -75,6 +74,13 @@ rustPlatform.buildRustPackage (finalAttrs: {
       --add-rpath ${lib.makeLibraryPath [libGL libxkbcommon wayland]}
   '';
 
+  passthru.updateScript = nix-update-script {
+    extraArgs = [
+      "--flake"
+      "--version=skip"
+    ];
+  };
+
   meta = {
     description = "";
     homepage = "https://deckcheatz.github.io";
@@ -82,4 +88,4 @@ rustPlatform.buildRustPackage (finalAttrs: {
     maintainers = with lib.maintainers; [shymega];
     mainProgram = "deckcheatz";
   };
-})
+}
