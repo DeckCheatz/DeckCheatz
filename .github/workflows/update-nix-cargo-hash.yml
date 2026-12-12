@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: 2026 The DeckCheatz Developers
+#
+# SPDX-License-Identifier: Apache-2.0
+name: Update Nix cargoHash
+on:
+  pull_request:
+    paths: ["**/Cargo.toml", "**/Cargo.lock"]
+  push:
+    branches: [main]
+    paths: ["**/Cargo.toml", "**/Cargo.lock"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+jobs:
+  update-cargo-hash:
+    runs-on: ubuntu-latest
+    # On PRs, only Dependabot's (same-repo) branches are updated in place;
+    # fork PRs are covered by the push-to-main run after they merge.
+    if: >-
+      github.event_name != 'pull_request' || (github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository)
+    steps:
+      - name: Generate GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.head_ref || github.ref }}
+          token: ${{ steps.app-token.outputs.token }}
+      - uses: ./.github/actions/setup-nix
+      - name: Update cargoHash
+        run: nix run nixpkgs#nix-update -- --flake --version=skip deckcheatz
+      - name: Configure git identity
+        id: git-identity
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          user_id="$(gh api "/users/${APP_SLUG}[bot]" --jq .id)"
+          identity="${APP_SLUG}[bot] <${user_id}+${APP_SLUG}[bot]@users.noreply.github.com>"
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          echo "identity=${identity}" >> "$GITHUB_OUTPUT"
+      - name: Push cargoHash update to pull request
+        if: github.event_name == 'pull_request'
+        run: |
+          git diff --quiet -- build-aux/nix && exit 0
+          git commit -m "chore(nix): update cargoHash" -- build-aux/nix
+          git push origin "HEAD:${GITHUB_HEAD_REF}"
+      - name: Open cargoHash update pull request
+        if: github.event_name != 'pull_request'
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          add-paths: build-aux/nix
+          branch: auto/nix-cargo-hash
+          delete-branch: true
+          commit-message: "chore(nix): update cargoHash"
+          title: "chore(nix): update cargoHash"
+          body: |
+            Automated `cargoHash` update via `nix-update --flake --version=skip deckcheatz`,
+            following Cargo.toml/Cargo.lock changes on `${{ github.ref_name }}`.
+          author: ${{ steps.git-identity.outputs.identity }}
+          committer: ${{ steps.git-identity.outputs.identity }}
+          labels: |
+            dependencies
+            nix
